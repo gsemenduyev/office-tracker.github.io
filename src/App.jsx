@@ -94,14 +94,16 @@ export default function App() {
   const [selectedISO, setSelectedISO] = useState(toISO(new Date()));
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [user, setUser] = useState(null);
-  const isRemoteUpdate = useRef(false); // Track if update came from Cloud
+  const isRemoteUpdate = useRef(false);
+  const [isCloudSynced, setIsCloudSynced] = useState(false); // Safety lock
   const selectedDate = fromISO(selectedISO);
 
   useEffect(() => {
     saveState(state);
 
     // If user is logged in, sync to Firestore
-    if (user) {
+    // Only save if we have successfully synced with cloud at least once (prevents overwriting cloud with empty local data on login)
+    if (user && isCloudSynced) {
       // If this change came from the cloud (via onSnapshot), don't save it back
       if (isRemoteUpdate.current) {
         isRemoteUpdate.current = false;
@@ -118,7 +120,7 @@ export default function App() {
       };
       saveToCloud();
     }
-  }, [state, user]);
+  }, [state, user, isCloudSynced]);
 
   useEffect(() => {
     // Check initial subscription status
@@ -135,6 +137,7 @@ export default function App() {
 
     const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
+      if (!currentUser) setIsCloudSynced(false); // Reset sync status on logout
       
       // Clean up previous listener if exists
       unsubscribeSnapshot();
@@ -160,6 +163,7 @@ export default function App() {
               days: { ...prev.days, ...cloudData.days }
             }));
           }
+          setIsCloudSynced(true); // First sync complete, safe to enable saving
         });
       }
     });
