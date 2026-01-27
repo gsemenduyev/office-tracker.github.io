@@ -15,7 +15,27 @@ import pkg from '../package.json';
  * - Pace indicator (ahead/behind based on business days)
  */
 
+/* ----------------- Company Holidays ----------------- */
+// 2026 Company Holidays
+const COMPANY_HOLIDAYS_2026 = {
+  '2026-01-19': 'Martin Luther King Jr. Day',
+  '2026-05-25': 'Memorial Day',
+  '2026-06-19': 'Juneteenth',
+  '2026-07-03': 'Independence Day (observed)',
+  '2026-09-07': 'Labor Day',
+  '2026-11-26': 'Thanksgiving Day',
+  '2026-12-25': 'Christmas Day',
+};
+
 /* ----------------- Date helpers ----------------- */
+function isHoliday(date) {
+  const iso = toISO(date);
+  return iso in COMPANY_HOLIDAYS_2026;
+}
+function getHolidayName(date) {
+  const iso = toISO(date);
+  return COMPANY_HOLIDAYS_2026[iso] || null;
+}
 function startOfMonth(date) {
   return new Date(date.getFullYear(), date.getMonth(), 1);
 }
@@ -49,7 +69,8 @@ function isSameDay(a, b) {
 }
 function isBusinessDay(d) {
   const day = d.getDay(); // 0=Sun..6=Sat
-  return day >= 1 && day <= 5; // Mon..Fri
+  if (day < 1 || day > 5) return false; // Not Mon-Fri
+  return !isHoliday(d); // Exclude holidays
 }
 function businessDaysBetweenInclusive(start, end) {
   // Count Mon-Fri inclusive between start and end
@@ -349,6 +370,8 @@ export default function App() {
     const status = tileStatus(date);
     const isToday = isSameDay(date, new Date());
     const isSelected = selectedISO === iso;
+    const isHolidayDate = isHoliday(date);
+    const holidayName = isHolidayDate ? getHolidayName(date) : null;
     return (
       <td
         className={[
@@ -358,17 +381,22 @@ export default function App() {
           status === "pto" ? "pto" : "",
           isToday ? "today" : "",
           isSelected ? "selected" : "",
+          isHolidayDate ? "holiday" : "",
         ].join(" ")}
-        onClick={() => setSelectedISO(iso)}
-        title={state.days[iso]?.notes || ""}
+        onClick={() => !isHolidayDate && setSelectedISO(iso)}
+        style={{ cursor: isHolidayDate ? "not-allowed" : "pointer" }}
+        title={state.days[iso]?.notes || (holidayName ? `${holidayName} - Status updates disabled` : "")}
       >
         <div className="date">{date.getDate()}</div>
+        {isHolidayDate && <div className="holiday-indicator">🎉</div>}
       </td>
     );
   }
 
   const selectedStatus = state.days[selectedISO]?.status;
   const selectedNotes = state.days[selectedISO]?.notes || "";
+  const selectedIsHoliday = isHoliday(selectedDate);
+  const selectedHolidayName = selectedIsHoliday ? getHolidayName(selectedDate) : null;
 
   /* ----------------- CSV Export ----------------- */
   function exportQuarterCSV() {
@@ -465,7 +493,7 @@ export default function App() {
           <b>{neededPerBizDay.toFixed(2)}</b>
         </div>
         <div className="pace-note">
-          <em>Note:</em> Business days count Mon–Fri and does not exclude holidays. We can add holiday calendars later.
+          <em>Note:</em> Business days count Mon–Fri excluding company holidays.
         </div>
       </section>
 
@@ -513,38 +541,46 @@ export default function App() {
                 day: "numeric",
               })}{" "}
               ({selectedISO})
+              {selectedIsHoliday && <span className="holiday-badge"> 🎉 {selectedHolidayName}</span>}
             </div>
-            <div className="status-row">
-              Status:&nbsp;
-              <button
-                className={selectedStatus === "in" ? "primary" : ""}
-                onClick={() => setStatus(selectedISO, "in")}
-              >
-                In Office
-              </button>
-              <button
-                className={selectedStatus === "out" ? "warning" : ""}
-                onClick={() => setStatus(selectedISO, "out")}
-              >
-                Not in Office
-              </button>
-              <button
-                className={selectedStatus === "pto" ? "pto-btn" : ""}
-                onClick={() => setStatus(selectedISO, "pto")}
-              >
-                PTO
-              </button>
-              <button onClick={() => setStatus(selectedISO, undefined)}>Clear</button>
-            </div>
+            {selectedIsHoliday ? (
+              <div className="holiday-message">
+                Status updates are disabled for company holidays.
+              </div>
+            ) : (
+              <div className="status-row">
+                Status:&nbsp;
+                <button
+                  className={selectedStatus === "in" ? "primary" : ""}
+                  onClick={() => setStatus(selectedISO, "in")}
+                >
+                  In Office
+                </button>
+                <button
+                  className={selectedStatus === "out" ? "warning" : ""}
+                  onClick={() => setStatus(selectedISO, "out")}
+                >
+                  Not in Office
+                </button>
+                <button
+                  className={selectedStatus === "pto" ? "pto-btn" : ""}
+                  onClick={() => setStatus(selectedISO, "pto")}
+                >
+                  PTO
+                </button>
+                <button onClick={() => setStatus(selectedISO, undefined)}>Clear</button>
+              </div>
+            )}
           </div>
           <div className="notes">
             <label>
               Notes:
               <textarea
                 rows={3}
-                placeholder="Optional (e.g., reason, shift, location)"
+                placeholder={selectedIsHoliday ? "Notes disabled for holidays" : "Optional (e.g., reason, shift, location)"}
                 value={selectedNotes}
                 onChange={(e) => addNote(selectedISO, e.target.value)}
+                disabled={selectedIsHoliday}
               />
             </label>
           </div>
@@ -599,8 +635,12 @@ export default function App() {
         thead th { padding: 10px; border-bottom: 1px solid var(--border); color: var(--muted); font-weight: 600; }
         tbody td.day { height: 72px; border: 1px solid var(--border); position: relative; cursor: pointer; transition: background 0.15s ease; }
         tbody td.day:hover { background: #0b1222; }
+        tbody td.day.holiday { opacity: 0.7; }
+        tbody td.day.holiday:hover { background: var(--card); }
         tbody td.blank { background: #0b0f1a; border: 1px solid var(--border); }
         .date { position: absolute; top: 6px; right: 8px; font-size: 0.9rem; color: var(--muted); }
+        .holiday-indicator { position: absolute; top: 6px; left: 8px; font-size: 1rem; }
+        .day.holiday { background: rgba(250, 204, 21, 0.12); }
         .day.in { background: rgba(34, 197, 94, 0.18); outline: 2px solid rgba(34,197,94,0.3); }
         .day.out { background: rgba(239, 68, 68, 0.18); outline: 2px solid rgba(239,68,68,0.3); }
         .day.pto { background: rgba(168, 85, 247, 0.18); outline: 2px solid rgba(168, 85, 247, 0.3); }
@@ -610,12 +650,15 @@ export default function App() {
         .details { margin-top: 18px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
         .selected-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
         .selected-date { font-weight: 600; }
+        .holiday-badge { color: var(--yellow); font-size: 0.9rem; }
+        .holiday-message { margin-top: 8px; padding: 12px; background: rgba(250, 204, 21, 0.1); border: 1px solid rgba(250, 204, 21, 0.3); border-radius: 6px; color: var(--yellow); }
         .status-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
         .status-row button { padding: 8px 12px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
         .status-row button.primary { border-color: var(--green); color: #bbf7d0; }
         .status-row button.warning { border-color: var(--red); color: #fecaca; }
         .status-row button.pto-btn { border-color: var(--purple); color: #e9d5ff; }
         .notes textarea { width: 100%; margin-top: 6px; padding: 8px; background: #0b0f1a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; resize: vertical; }
+        .notes textarea:disabled { opacity: 0.5; cursor: not-allowed; background: #05080f; }
         .footer { margin-top: 24px; text-align: center; color: var(--muted); font-size: 0.8rem; opacity: 0.7; }
         @media (max-width: 720px) {
           .selected-row { grid-template-columns: 1fr; }
