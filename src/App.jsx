@@ -28,6 +28,11 @@ const COMPANY_HOLIDAYS_2026 = {
 };
 
 /* ----------------- Date helpers ----------------- */
+function toISO(date) {
+  // Normalize to local midnight to avoid TZ shifts
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  return d.toISOString().slice(0, 10);
+}
 function isHoliday(date) {
   const iso = toISO(date);
   return iso in COMPANY_HOLIDAYS_2026;
@@ -41,11 +46,6 @@ function startOfMonth(date) {
 }
 function endOfMonth(date) {
   return new Date(date.getFullYear(), date.getMonth() + 1, 0);
-}
-function toISO(date) {
-  // Normalize to local midnight to avoid TZ shifts
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  return d.toISOString().slice(0, 10);
 }
 function fromISO(iso) {
   const [y, m, d] = iso.split("-").map(Number);
@@ -388,7 +388,12 @@ export default function App() {
         title={state.days[iso]?.notes || (holidayName ? `${holidayName} - Status updates disabled` : "")}
       >
         <div className="date">{date.getDate()}</div>
-        {isHolidayDate && <div className="holiday-indicator">🎉</div>}
+        {isHolidayDate && (
+          <>
+            <div className="holiday-indicator">🎉</div>
+            <div className="holiday-name">{holidayName}</div>
+          </>
+        )}
       </td>
     );
   }
@@ -640,6 +645,7 @@ export default function App() {
         tbody td.blank { background: #0b0f1a; border: 1px solid var(--border); }
         .date { position: absolute; top: 6px; right: 8px; font-size: 0.9rem; color: var(--muted); }
         .holiday-indicator { position: absolute; top: 6px; left: 8px; font-size: 1rem; }
+        .holiday-name { position: absolute; bottom: 6px; left: 8px; right: 8px; font-size: 0.7rem; color: var(--yellow); text-align: center; line-height: 1.1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
         .day.holiday { background: rgba(250, 204, 21, 0.12); }
         .day.in { background: rgba(34, 197, 94, 0.18); outline: 2px solid rgba(34,197,94,0.3); }
         .day.out { background: rgba(239, 68, 68, 0.18); outline: 2px solid rgba(239,68,68,0.3); }
