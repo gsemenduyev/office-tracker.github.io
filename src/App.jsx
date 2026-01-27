@@ -27,6 +27,16 @@ const COMPANY_HOLIDAYS_2026 = {
   '2026-12-25': 'Christmas Day',
 };
 
+// 2026 Early Dismissal Days (2 p.m. local time)
+const EARLY_DISMISSAL_2026 = {
+  '2026-01-16': 'Early Dismissal - 2 p.m.',
+  '2026-05-22': 'Early Dismissal - 2 p.m.',
+  '2026-06-18': 'Early Dismissal - 2 p.m.',
+  '2026-07-02': 'Early Dismissal - 2 p.m.',
+  '2026-09-04': 'Early Dismissal - 2 p.m.',
+  '2026-11-25': 'Early Dismissal - 2 p.m.',
+};
+
 /* ----------------- Date helpers ----------------- */
 function toISO(date) {
   // Normalize to local midnight to avoid TZ shifts
@@ -40,6 +50,14 @@ function isHoliday(date) {
 function getHolidayName(date) {
   const iso = toISO(date);
   return COMPANY_HOLIDAYS_2026[iso] || null;
+}
+function isEarlyDismissal(date) {
+  const iso = toISO(date);
+  return iso in EARLY_DISMISSAL_2026;
+}
+function getEarlyDismissalText(date) {
+  const iso = toISO(date);
+  return EARLY_DISMISSAL_2026[iso] || null;
 }
 function startOfMonth(date) {
   return new Date(date.getFullYear(), date.getMonth(), 1);
@@ -372,6 +390,8 @@ export default function App() {
     const isSelected = selectedISO === iso;
     const isHolidayDate = isHoliday(date);
     const holidayName = isHolidayDate ? getHolidayName(date) : null;
+    const isEarlyDismissalDate = isEarlyDismissal(date);
+    const earlyDismissalText = isEarlyDismissalDate ? getEarlyDismissalText(date) : null;
     return (
       <td
         className={[
@@ -382,16 +402,23 @@ export default function App() {
           isToday ? "today" : "",
           isSelected ? "selected" : "",
           isHolidayDate ? "holiday" : "",
+          isEarlyDismissalDate ? "early-dismissal" : "",
         ].join(" ")}
         onClick={() => !isHolidayDate && setSelectedISO(iso)}
         style={{ cursor: isHolidayDate ? "not-allowed" : "pointer" }}
-        title={state.days[iso]?.notes || (holidayName ? `${holidayName} - Status updates disabled` : "")}
+        title={state.days[iso]?.notes || (holidayName ? `${holidayName} - Status updates disabled` : "") || (earlyDismissalText ? earlyDismissalText : "")}
       >
         <div className="date">{date.getDate()}</div>
         {isHolidayDate && (
           <>
             <div className="holiday-indicator">🎉</div>
             <div className="holiday-name">{holidayName}</div>
+          </>
+        )}
+        {isEarlyDismissalDate && !isHolidayDate && (
+          <>
+            <div className="early-dismissal-indicator">⏰</div>
+            <div className="early-dismissal-name">{earlyDismissalText}</div>
           </>
         )}
       </td>
@@ -646,7 +673,10 @@ export default function App() {
         .date { position: absolute; top: 6px; right: 8px; font-size: 0.9rem; color: var(--muted); }
         .holiday-indicator { position: absolute; top: 6px; left: 8px; font-size: 1rem; }
         .holiday-name { position: absolute; bottom: 6px; left: 8px; right: 8px; font-size: 0.7rem; color: var(--yellow); text-align: center; line-height: 1.1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+        .early-dismissal-indicator { position: absolute; top: 6px; left: 8px; font-size: 1rem; }
+        .early-dismissal-name { position: absolute; bottom: 6px; left: 8px; right: 8px; font-size: 0.7rem; color: #60a5fa; text-align: center; line-height: 1.1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
         .day.holiday { background: rgba(250, 204, 21, 0.12); }
+        .day.early-dismissal { background: rgba(96, 165, 250, 0.12); }
         .day.in { background: rgba(34, 197, 94, 0.18); outline: 2px solid rgba(34,197,94,0.3); }
         .day.out { background: rgba(239, 68, 68, 0.18); outline: 2px solid rgba(239,68,68,0.3); }
         .day.pto { background: rgba(168, 85, 247, 0.18); outline: 2px solid rgba(168, 85, 247, 0.3); }
