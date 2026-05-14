@@ -135,6 +135,10 @@ export default function App() {
   const [user, setUser] = useState(null);
   const isRemoteUpdate = useRef(false);
   const [isCloudSynced, setIsCloudSynced] = useState(false); // Safety lock
+  const [isSyncing, setIsSyncing] = useState(false); // Track Firebase sync operations
+  const [isLoggingIn, setIsLoggingIn] = useState(false); // Track login operations
+  const [syncError, setSyncError] = useState(null); // Track sync errors
+  const [loginError, setLoginError] = useState(null); // Track login errors
   const selectedDate = fromISO(selectedISO);
 
   useEffect(() => {
@@ -151,10 +155,19 @@ export default function App() {
 
       const saveToCloud = async () => {
         try {
+          setIsSyncing(true);
+          setSyncError(null);
           // Save user data to 'users/{uid}' document
           await setDoc(doc(db, "users", user.uid), state, { merge: true });
         } catch (error) {
           console.error("Error saving to cloud:", error);
+          setSyncError({
+            message: "Failed to save data to Firebase",
+            details: error.message,
+            code: error.code
+          });
+        } finally {
+          setIsSyncing(false);
         }
       };
       saveToCloud();
@@ -176,7 +189,10 @@ export default function App() {
 
     const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
-      if (!currentUser) setIsCloudSynced(false); // Reset sync status on logout
+      if (!currentUser) {
+        setIsCloudSynced(false); // Reset sync status on logout
+        setIsLoggingIn(false);
+      }
       
       // Clean up previous listener if exists
       unsubscribeSnapshot();
@@ -185,25 +201,44 @@ export default function App() {
       if (currentUser) {
         // Listen for real-time updates from Cloud
         const docRef = doc(db, "users", currentUser.uid);
-        unsubscribeSnapshot = onSnapshot(docRef, (docSnap) => {
-          if (docSnap.exists()) {
-            // Ignore local writes (latency compensation) to prevent loops
-            if (docSnap.metadata.hasPendingWrites) return;
+        unsubscribeSnapshot = onSnapshot(
+          docRef,
+          (docSnap) => {
+            try {
+              setIsSyncing(true);
+              setSyncError(null);
+              if (docSnap.exists()) {
+                // Ignore local writes (latency compensation) to prevent loops
+                if (docSnap.metadata.hasPendingWrites) return;
 
-            const cloudData = docSnap.data();
-            
-            // Flag that this update is from remote, so we don't save it back
-            isRemoteUpdate.current = true;
+                const cloudData = docSnap.data();
+                
+                // Flag that this update is from remote, so we don't save it back
+                isRemoteUpdate.current = true;
 
-            // Merge cloud data into local state
-            setState((prev) => ({
-              ...prev,
-              targetPerQuarter: cloudData.targetPerQuarter || prev.targetPerQuarter,
-              days: { ...prev.days, ...cloudData.days }
-            }));
+                // Merge cloud data into local state
+                setState((prev) => ({
+                  ...prev,
+                  targetPerQuarter: cloudData.targetPerQuarter || prev.targetPerQuarter,
+                  days: { ...prev.days, ...cloudData.days }
+                }));
+              }
+              setIsCloudSynced(true); // First sync complete, safe to enable saving
+            } finally {
+              setIsSyncing(false);
+            }
+          },
+          (error) => {
+            console.error("Error listening to cloud updates:", error);
+            setIsSyncing(false);
+            setSyncError({
+              message: "Failed to sync data from Firebase",
+              details: getErrorMessage(error),
+              code: error.code,
+              canRetry: true
+            });
           }
-          setIsCloudSynced(true); // First sync complete, safe to enable saving
-        });
+        );
       }
     });
     return () => {
@@ -363,15 +398,63 @@ export default function App() {
 
   async function handleLogin() {
     try {
+      setIsLoggingIn(true);
+      setLoginError(null);
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
       console.error("Login failed:", error);
-      if (error.code === 'auth/unauthorized-domain') {
-        alert(`Login failed: Domain not authorized.\n\nPlease add this domain to Firebase Console -> Authentication -> Settings -> Authorized domains:\n\n${window.location.hostname}`);
-      } else if (error.code !== 'auth/popup-closed-by-user') {
-        alert("Login failed: " + error.message);
+      if (error.code === 'auth/popup-closed-by-user') {
+        setLoginError(null);
+      } else {
+        setLoginError({
+          message: "Login failed",
+          details: getLoginErrorMessage(error),
+          code: error.code,
+          canRetry: true
+        });
       }
+    } finally {
+      setIsLoggingIn(false);
     }
+  }
+
+  function getErrorMessage(error) {
+    switch (error.code) {
+      case 'permission-denied':
+        return 'Permission denied. Please check your Firebase security rules.';
+      case 'unavailable':
+        return 'Firebase service is temporarily unavailable. Please try again.';
+      case 'unauthenticated':
+        return 'Authentication required. Please sign in again.';
+      case 'failed-precondition':
+        return 'Operation failed. Please check your Firebase configuration.';
+      default:
+        return error.message || 'An error occurred while syncing data.';
+    }
+  }
+
+  function getLoginErrorMessage(error) {
+    switch (error.code) {
+      case 'auth/unauthorized-domain':
+        return `Domain not authorized. Please add ${window.location.hostname} to Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+      case 'auth/operation-not-allowed':
+        return 'Google sign-in is not enabled. Please enable it in Firebase Console.';
+      case 'auth/invalid-client-id':
+        return 'Invalid Firebase configuration. Please check your credentials.';
+      default:
+        return error.message || 'An error occurred during login.';
+    }
+  }
+
+  function handleRetrySync() {
+    setSyncError(null);
+    if (user) {
+      setIsCloudSynced(false);
+    }
+  }
+
+  function handleDismissError(setError) {
+    setError(null);
   }
 
   // UI helpers
@@ -380,6 +463,40 @@ export default function App() {
     const iso = toISO(date);
     const d = state.days[iso];
     return d?.status; // 'in' | 'out' | undefined
+  }
+
+  function Spinner() {
+    return (
+      <div className="spinner-overlay">
+        <div className="spinner-container">
+          <div className="spinner"></div>
+          <p className="spinner-text">Syncing with Firebase...</p>
+        </div>
+      </div>
+    );
+  }
+
+  function ErrorAlert({ error, onDismiss, onRetry }) {
+    if (!error) return null;
+    return (
+      <div className="error-alert">
+        <div className="error-content">
+          <div className="error-icon">⚠️</div>
+          <div className="error-body">
+            <p className="error-title">{error.message}</p>
+            <p className="error-details">{error.details}</p>
+          </div>
+          <button className="error-close" onClick={onDismiss}>✕</button>
+        </div>
+        {error.canRetry && (
+          <div className="error-actions">
+            <button className="error-retry-btn" onClick={onRetry}>
+              Retry
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   function DayTile({ date }) {
@@ -467,6 +584,9 @@ export default function App() {
 
   return (
     <div className="container">
+      {(isSyncing || isLoggingIn) && <Spinner />}
+      <ErrorAlert error={syncError} onDismiss={() => handleDismissError(setSyncError)} onRetry={handleRetrySync} />
+      <ErrorAlert error={loginError} onDismiss={() => handleDismissError(setLoginError)} onRetry={handleLogin} />
       <header className="topbar">
         <h1>Office Attendance Tracker</h1>
         <div className="actions">
@@ -696,9 +816,141 @@ export default function App() {
         .notes textarea { width: 100%; margin-top: 6px; padding: 8px; background: #0b0f1a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; resize: vertical; }
         .notes textarea:disabled { opacity: 0.5; cursor: not-allowed; background: #05080f; }
         .footer { margin-top: 24px; text-align: center; color: var(--muted); font-size: 0.8rem; opacity: 0.7; }
+        
+        /* Spinner Styles */
+        .spinner-overlay {
+          position: fixed;
+          top: 0;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          background: rgba(15, 23, 42, 0.85);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          z-index: 9999;
+          backdrop-filter: blur(2px);
+        }
+        .spinner-container {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 16px;
+        }
+        .spinner {
+          width: 50px;
+          height: 50px;
+          border: 4px solid rgba(96, 165, 250, 0.3);
+          border-top: 4px solid #60a5fa;
+          border-radius: 50%;
+          animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
+        }
+        .spinner-text {
+          color: var(--text);
+          font-size: 1rem;
+          font-weight: 500;
+          margin: 0;
+          letter-spacing: 0.5px;
+        }
+        
+        /* Error Alert Styles */
+        .error-alert {
+          position: fixed;
+          bottom: 20px;
+          right: 20px;
+          background: var(--card);
+          border: 1px solid #dc2626;
+          border-radius: 8px;
+          padding: 16px;
+          max-width: 400px;
+          box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);
+          z-index: 9998;
+          animation: slideIn 0.3s ease-out;
+        }
+        @keyframes slideIn {
+          from {
+            transform: translateX(450px);
+            opacity: 0;
+          }
+          to {
+            transform: translateX(0);
+            opacity: 1;
+          }
+        }
+        .error-content {
+          display: flex;
+          gap: 12px;
+          align-items: flex-start;
+        }
+        .error-icon {
+          font-size: 1.5rem;
+          flex-shrink: 0;
+        }
+        .error-body {
+          flex: 1;
+          min-width: 0;
+        }
+        .error-title {
+          margin: 0 0 4px 0;
+          color: #fca5a5;
+          font-weight: 600;
+          font-size: 0.95rem;
+        }
+        .error-details {
+          margin: 0;
+          color: var(--muted);
+          font-size: 0.85rem;
+          line-height: 1.4;
+        }
+        .error-close {
+          background: none;
+          border: none;
+          color: var(--muted);
+          cursor: pointer;
+          font-size: 1.2rem;
+          padding: 0;
+          flex-shrink: 0;
+          transition: color 0.2s;
+        }
+        .error-close:hover {
+          color: var(--text);
+        }
+        .error-actions {
+          display: flex;
+          gap: 8px;
+          margin-top: 12px;
+          padding-top: 12px;
+          border-top: 1px solid rgba(220, 38, 38, 0.2);
+        }
+        .error-retry-btn {
+          flex: 1;
+          padding: 8px 12px;
+          background: #dc2626;
+          color: white;
+          border: none;
+          border-radius: 4px;
+          cursor: pointer;
+          font-size: 0.85rem;
+          font-weight: 500;
+          transition: background 0.2s;
+        }
+        .error-retry-btn:hover {
+          background: #b91c1c;
+        }
+        
         @media (max-width: 720px) {
           .selected-row { grid-template-columns: 1fr; }
           tbody td.day { height: 64px; }
+          .error-alert {
+            left: 10px;
+            right: 10px;
+            bottom: 10px;
+            max-width: none;
+          }
         }
       `}</style>
     </div>
@@ -707,7 +959,7 @@ export default function App() {
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - base64String.length % 4) % 4);
-  const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
   const rawData = window.atob(base64);
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; ++i) {
